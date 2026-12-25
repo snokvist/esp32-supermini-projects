@@ -120,7 +120,7 @@ Known, not fixed:
 - Passthrough discards its backlog once the USB buffer has been full for 250 ms,
   so a host that opens the port later gets at most about 2 kB of old data (was 6)
 - MAVLink WiFi mode drops an uplink packet that doesn't fit in the USB buffer
-  instead of blocking `loop()`. Not tried on hardware
+  instead of blocking `loop()`
 
 Seen on hardware: BOOT tap in passthrough, then the 5 s hold, returned to normal
 mode with backpack telemetry (34 frames in 8 s, 0 CRC errors). After 5 s without
@@ -129,3 +129,35 @@ a reader, passthrough delivered live data with no backlog.
 The bench XR2 now has **Force telemetry off** set, so it doesn't compete with
 other receivers on the same binding phrase. With no other receiver linked, the
 transmitter's backpack then sends no link statistics.
+
+### 2026-12-25 - Remaining trials
+
+Seen on hardware (board on the phone, transmitter and XR2 on):
+
+- MAVLink WiFi mode: 20 of 20 packets passed on with a USB reader. With no
+  reader, 94 of 600 were accepted, the rest dropped, and `loop()` kept running.
+  The old firmware was not run as a comparison
+- `drops_up` in `/mavlink` (added after that run) counts them: of 600 sent with
+  no reader, 92 passed on and 497 dropped. The other 11 were probably lost
+  over WiFi
+- WiFi update: uploading the same firmware took 16 s, then normal mode
+- Bind to an address and to a phrase: the transmitter's backpack answered 0 VTX
+  requests; after a reset it answered all of them (6 of 6, 4 of 4)
+- VTX change: the transmitter resent its setting three times. Only its own
+  current values were sent, so a real change is not tried
+- Telemetry modes Off, ESP-NOW and WiFi
+- Drone with ELRS telemetry on, transmitter's backpack on ESPNOW: link
+  statistics, battery, attitude and flight mode reach the host and keep updating
+  (read for 30 s). Values were not compared with the flight controller
+
+Notes:
+
+- `ESP.restart()` doesn't drop USB on the S22. The sniffer is off after a
+  restart, so a host must check the mode, not only the USB connection
+- `diag` "sent" means handed to the radio, not received: it counted 83 sent and
+  0 failed while bound to an address nobody has
+- ExpressLRS 3.5.6 uses only band and channel from a backpack VTX change. It
+  ignores power and pit mode (from its source)
+- ExpressLRS 3.5.6 goes back to the sticks 1 s after the last head-tracking
+  value (from its source). Unplugging the board while head tracking runs
+  doesn't leave the channels stuck, but they jump back

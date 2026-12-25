@@ -571,6 +571,7 @@ static void WebMAVLinkHandler(AsyncWebServerRequest *request)
   json["counters"]["packets_down"] = stats->packets_downlink;
   json["counters"]["packets_up"] = stats->packets_uplink;
   json["counters"]["drops_down"] = stats->drops_downlink;
+  json["counters"]["drops_up"] = stats->drops_uplink;
   json["counters"]["overflows_down"] = stats->overflows_downlink;
   json["ports"]["listen"] = config.GetMavlinkListenPort();
   json["ports"]["send"] = config.GetMavlinkSendPort();

@@ -12,7 +12,7 @@ typedef struct {
   uint32_t packets_downlink; // packets from the aircraft
   uint32_t packets_uplink; // packets to the aircraft
   uint32_t drops_downlink; // dropped packets from the aircraft
-  //uint32_t drops_uplink; // framing in the uplink direction cost too much time
+  uint32_t drops_uplink; // packets to the aircraft that didn't fit in the USB buffer
   uint32_t overflows_downlink; // buffer overflows from the aircraft
 } mavlink_stats_t;
 
