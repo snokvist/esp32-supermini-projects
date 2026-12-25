@@ -112,8 +112,6 @@ void runPassthroughForever()
 
   uint32_t usb_to_uart   = 0;
   uint32_t uart_to_usb   = 0;
-  uint32_t dropped_uart  = 0;     // bytes dropped UART->USB when HWCDC TX full
-  uint32_t dropped_usb   = 0;     // bytes dropped USB->UART when UART1 TX full
   uint32_t last_btn_ms   = 0;
   uint8_t  buf[256];
 
@@ -121,7 +119,8 @@ void runPassthroughForever()
   {
     // USB->UART. Take only what the UART can accept; the rest waits in the USB
     // RX buffer. USB is far faster than 420 kbaud, so dropping here would
-    // corrupt any burst, such as flashing the receiver with esptool.
+    // corrupt any burst, such as flashing the receiver with esptool. HWCDC
+    // discards what doesn't fit in that buffer, so keep bursts below its size.
     int n = min(Serial.available(), gPassthroughUart.availableForWrite());
     if (n > 0)
     {
@@ -129,9 +128,7 @@ void runPassthroughForever()
       int got = Serial.read(buf, n);
       if (got > 0)
       {
-        size_t sent = gPassthroughUart.write(buf, (size_t)got);
-        usb_to_uart += sent;
-        dropped_usb += (uint32_t)got - sent;
+        usb_to_uart += gPassthroughUart.write(buf, (size_t)got);
       }
     }
 
@@ -146,10 +143,8 @@ void runPassthroughForever()
       int got = gPassthroughUart.read(buf, n);
       if (got > 0)
       {
-        size_t sent = Serial.write(buf, (size_t)got);
+        uart_to_usb += Serial.write(buf, (size_t)got);
         usb_wrote = true;
-        uart_to_usb += sent;
-        dropped_uart += (uint32_t)got - sent;
       }
     }
 
@@ -180,8 +175,7 @@ void runPassthroughForever()
 #endif
 
 #if defined(OLED_DASHBOARD) && defined(PLATFORM_ESP32)
-    OledDashboardPassthroughTick(now_ms, usb_to_uart, uart_to_usb,
-                                 dropped_uart, dropped_usb);
+    OledDashboardPassthroughTick(now_ms, usb_to_uart, uart_to_usb);
 #endif
 
     // Yield once per iteration so IDLE0 runs and feeds the task

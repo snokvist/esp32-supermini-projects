@@ -187,7 +187,7 @@ points:
 - `lib/MSP/msp.{h,cpp}` — 66-byte payload buffer, length check,
   `frameInProgress()`.
 - `lib/BUTTON/devButton.cpp` — release-based gesture dispatch.
-- `lib/config/config.{h,cpp}` — `oled_dual` and `crsf_pass` NVS keys.
+- `src/` — `oled_dual`, `crsf_pass` and `wired_en` NVS keys.
 
 Bump the base commit reference at the top of this README on each backport.
 

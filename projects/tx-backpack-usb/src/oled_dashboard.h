@@ -61,14 +61,9 @@ void OledDashboardToggleLayout();
 // byte counters, uptime, exit hint. Init redraws once; Tick is throttled
 // internally to OLED_REFRESH_MS.
 void OledDashboardPassthroughInit();
-// Bottom line shows the BOOT-3s-exit hint when both dropped counters are
-// zero, or "drop u>U N d>U M" (truncated) when non-zero — useful for
-// spotting host-side back-pressure events.
 void OledDashboardPassthroughTick(uint32_t now_ms,
                                   uint32_t usb_to_uart_bytes,
-                                  uint32_t uart_to_usb_bytes,
-                                  uint32_t dropped_to_uart,
-                                  uint32_t dropped_to_usb);
+                                  uint32_t uart_to_usb_bytes);
 
 // Splash shown by ToggleCrsfPassthrough() right before ESP.restart().
 // `enabling=true` → "ON", false → "OFF".

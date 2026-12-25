@@ -52,7 +52,7 @@ Recipe is in `README.md`. Touch-points to expect conflicts in:
 - `lib/MSP/msp.{h,cpp}` — payload length check, `frameInProgress()`.
 - `lib/BUTTON/devButton.cpp` — release-based gesture dispatch (~30 lines diff
   vs. upstream's mid-press long-hold callback).
-- `lib/config/config.{h,cpp}` — `oled_dual` / `crsf_pass` NVS keys.
+- `src/` — `oled_dual` / `crsf_pass` / `wired_en` NVS keys.
 
 ## Conventions
 

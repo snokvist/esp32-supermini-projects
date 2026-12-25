@@ -267,9 +267,7 @@ void OledDashboardPassthroughInit()
 
 void OledDashboardPassthroughTick(uint32_t now_ms,
                                   uint32_t usb_to_uart_bytes,
-                                  uint32_t uart_to_usb_bytes,
-                                  uint32_t dropped_to_uart,
-                                  uint32_t dropped_to_usb)
+                                  uint32_t uart_to_usb_bytes)
 {
   if (!gReady) return;
   if ((now_ms - gLastRefresh) < OLED_REFRESH_MS) return;
@@ -293,17 +291,7 @@ void OledDashboardPassthroughTick(uint32_t now_ms,
                   (unsigned long)hh, (unsigned long)mm, (unsigned long)ss);
 
   gDisplay.setCursor(0, gRowCY + gLinePitch);
-  if (dropped_to_uart || dropped_to_usb)
-  {
-    // "drop u>U N d>U M" — host-side back-pressure visible at a glance.
-    gDisplay.printf("drop u>U%lu d>U%lu",
-                    (unsigned long)dropped_to_usb,
-                    (unsigned long)dropped_to_uart);
-  }
-  else
-  {
-    gDisplay.print(F("hold BOOT 3s exit"));
-  }
+  gDisplay.print(F("hold BOOT 3s exit"));
 
   gDisplay.display();
 }
