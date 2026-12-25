@@ -87,7 +87,9 @@ Seen on hardware:
 - `wired off` survives a reboot; `wired on` restores the stream
 - App: negative RSSI on both link cards; channels clear 3 s after the last
   frame; Promiscuous picked 0 to 1 s after connecting sticks (5 of 5); telemetry
-  stays at 4.2/s during 25 Hz head tracking
+  stays at 4.2/s during 25 Hz head tracking; Promiscuous is restored after
+  unplugging and replugging the phone cable; the backpack link card clears about
+  3 s after the transmitter goes off (it used to keep showing LQ 100) and recovers
 
 Seen on hardware, but tested another way than planned:
 
@@ -100,12 +102,9 @@ Seen on hardware, but tested another way than planned:
 Not seen on hardware:
 
 - Pulling the upstream cable of a self-powered hub
-- App: sniffer mode restored after a phone cable replug (check still open)
 - Flashing a receiver over WiFi: the XR2 did not run ExpressLRS beforehand
 - `MSP_WAYBEAM_INJECT_CRSF`, rebinding, VTX control and MAVLink mode
 
 Known, not fixed:
 
-- App: the backpack **LINK** card keeps its last values when the transmitter
-  goes off, so a dead link still shows LQ 100. Only wired data expires
 - MAVLink WiFi mode: see the previous entry
