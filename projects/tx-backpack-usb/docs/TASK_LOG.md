@@ -144,11 +144,12 @@ Seen on hardware (board on the phone, transmitter and XR2 on):
 - Bind to an address and to a phrase: the transmitter's backpack answered 0 VTX
   requests; after a reset it answered all of them (6 of 6, 4 of 4)
 - VTX change: the transmitter resent its setting three times. Only its own
-  current values were sent, so a real change is not tried
+  current values were sent; for a real change see the next entry
 - Telemetry modes Off, ESP-NOW and WiFi
 - Drone with ELRS telemetry on, transmitter's backpack on ESPNOW: link
   statistics, battery, attitude and flight mode reach the host and keep updating
-  (read for 30 s). Values were not compared with the flight controller
+  (read for 30 s). Values were not compared with the flight controller here; for
+  battery voltage see the next entry
 
 Notes:
 
@@ -161,3 +162,37 @@ Notes:
 - ExpressLRS 3.5.6 goes back to the sticks 1 s after the last head-tracking
   value (from its source). Unplugging the board while head tracking runs
   doesn't leave the channels stuck, but they jump back
+
+### 2026-12-25 - Real VTX change
+
+Seen on hardware: host app on the phone, this board, a transmitter with
+ExpressLRS 3.5.6, and a Betaflight 4.5.0 drone with a SmartAudio video
+transmitter. The channel was read from the flight controller over USB, and the
+picture was checked in the goggles.
+
+| Sent | On the drone | Time to arrive | Picture |
+|---|---|---|---|
+| Raceband 5 | 5806 MHz | about 4 s | only after the transmitter was set to power 1 and pit mode off |
+| Raceband 6 | 5843 MHz | about 17 s | yes |
+
+Each change was sent once. The link between transmitter and drone dropped 7
+times in 7 minutes, cause not known. A drop was also logged by the time each
+change arrived, so the times may depend on the drops.
+
+Notes:
+
+- The transmitter sends its own power and pit mode along with the channel. It
+  was set to power 5 with pit mode on. The drone went into pit mode, and its
+  power fell back to 0, as its VTX table has only two levels
+- The VTX setting a host reads back is the transmitter's. It showed Raceband 6
+  about 12 s before the drone changed
+- After its battery was plugged in, the drone was on Raceband 1, the
+  transmitter's setting, and no longer on its own Raceband 6. Its VTX table has
+  no frequency for that channel
+- Betaflight's `TELEMETRY` feature was off on this drone. It was switched on
+  before the test, as it is believed to be needed. A change with it off was not
+  tried
+- Battery voltage at the host matched the flight controller (11.80 and 11.81 V)
+
+Not tried: other channels and bands, other drones, and whether the drone keeps
+the setting after a power cycle.
