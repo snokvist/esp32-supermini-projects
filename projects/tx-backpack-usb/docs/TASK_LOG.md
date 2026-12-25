@@ -121,3 +121,11 @@ Known, not fixed:
   opens the port later gets live data
 - MAVLink WiFi mode drops an uplink packet that doesn't fit in the USB buffer
   instead of blocking `loop()`. Not tried on hardware
+
+Seen on hardware: BOOT tap in passthrough, then the 5 s hold, returned to normal
+mode with backpack telemetry (34 frames in 8 s, 0 CRC errors). After 5 s without
+a reader, passthrough delivered live data with no backlog.
+
+The bench XR2 now has **Force telemetry off** set, so it doesn't compete with
+other receivers on the same binding phrase. With no other receiver linked, the
+transmitter's backpack then sends no link statistics.
