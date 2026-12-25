@@ -53,6 +53,7 @@ unsigned long rebootTime = 0;
 
 #if defined(USB_CDC_SNIFFER_ENABLED) || defined(USB_WIRED_CRSF_ENABLED)
   #define USB_HOST_STREAM_ENABLED 1
+  #include "usb_tx_finish.h"
 #endif
 
 #if defined(USB_HOST_STREAM_ENABLED)
@@ -838,7 +839,7 @@ void setup()
   Serial.setRxBufferSize(4096);
 #if defined(USB_HOST_STREAM_ENABLED)
   // The 256-byte default is smaller than the largest sniffed frame.
-  Serial.setTxBufferSize(2048);
+  Serial.setTxBufferSize(USB_TX_BUFFER_SIZE);
 #endif
   Serial.begin(460800);
 #if defined(USB_CDC_SNIFFER_ENABLED)
@@ -1022,6 +1023,7 @@ void loop()
     Serial.flush();
     last_usb_space_ms = now_ms;
   }
+  bool usb_wrote = false;
 #endif
 
 #if defined(USB_CDC_SNIFFER_ENABLED)
@@ -1034,6 +1036,7 @@ void loop()
     if (len > 0)
     {
       Serial.write(host_out, len);
+      usb_wrote = true;
     }
   }
 #endif
@@ -1049,8 +1052,13 @@ void loop()
     if (len > 0)
     {
       Serial.write(wired_out, len);
+      usb_wrote = true;
     }
   }
+#endif
+
+#if defined(USB_HOST_STREAM_ENABLED)
+  UsbTxFinish(now_ms, usb_wrote);
 #endif
 
 #if defined(PLATFORM_ESP32)
