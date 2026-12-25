@@ -49,7 +49,8 @@ backfeed the USB port.
 3. If another receiver uses the same binding phrase at the same time, such as
    the one in the vehicle, turn **Force telemetry off** on in this receiver's
    web page. Otherwise both reply in the same time slot and corrupt each
-   other's telemetry.
+   other's telemetry. With it on and no other receiver linked, the backpack
+   link has no data to show.
 4. If the transmitter uses Model Match, set the same receiver ID here, or turn Model
    Match off on both the transmitter and this receiver. On a mismatch the
    receiver goes silent on its UART once it links.
