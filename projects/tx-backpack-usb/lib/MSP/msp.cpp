@@ -90,7 +90,11 @@ MSP::processReceivedByte(uint8_t c)
                 m_packet.flags = header->flags;
                 // reset the offset iterator for re-use in payload below
                 m_offset = 0;
-                if (m_packet.payloadSize == 0)
+                // The length comes from the air or the host: never trust it to
+                // fit our fixed payload buffer.
+                if (m_packet.payloadSize > MSP_PORT_INBUF_SIZE)
+                    m_inputState = MSP_IDLE;
+                else if (m_packet.payloadSize == 0)
                     m_inputState = MSP_CHECKSUM_V2_NATIVE;
                 else
                     m_inputState = MSP_PAYLOAD_V2_NATIVE;

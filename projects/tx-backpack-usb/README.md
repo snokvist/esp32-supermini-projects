@@ -6,7 +6,9 @@ sniffer + injector for an ELRS TX backpack ESP-NOW link. Companion app:
 
 Extracted from [`snokvist/Backpack`](https://github.com/snokvist/Backpack)
 (env `ESP32C3_TX_Backpack_via_USB`) at base commit `4b2fd92`. See
-`docs/extraction_plan.md` in that repo for the inventory and rationale.
+`docs/extraction_plan.md` in that repo for the inventory and rationale. This
+project is where the firmware is developed now; it includes everything from the
+fork's `parser-state-quiet-gate` and `wired-crsf-runtime-ctrl` branches.
 
 ## Build
 
@@ -17,6 +19,12 @@ pio run
 ```
 
 Output at `.pio/build/tx-backpack-usb/`.
+
+Parser and queue tests run on the computer, without a board:
+
+```sh
+pio test -e native
+```
 
 ## Flash — read this before flashing
 
@@ -98,14 +106,23 @@ The host speaks MSP V2 over USB-CDC. Payloads:
 | `MSP_WAYBEAM_SNIFFED_CRSF` (`0x0043`) | device → host | `src_mac` (6) + `rssi_dbm` (i8) + `channel` (u8) + raw vendor payload |
 | `MSP_WAYBEAM_WIRED_CRSF` (`0x0044`) | device → host | full CRSF frame from UART1 verbatim |
 | `MSP_WAYBEAM_INJECT_CRSF` (`0x0045`) | host → device | full CRSF frame; firmware re-validates CRC before emitting on UART1 |
+| `MSP_WAYBEAM_WIRED_CRSF_CTRL` (`0x0046`) | both | request: empty = query, `0`/`1` = set. Reply: current state |
+| `MSP_WAYBEAM_DIAG` (`0x0047`) | both | empty request. Reply (little-endian): `espnow_tx_ok` u32, `espnow_tx_fail` u32, `espnow_tx_last_err` i32, `wired_enabled` u8 (`0xFF` = not built), `wired_rx_frames` u32, `wired_rx_invalid` u32, `host_frames_dropped` u32 |
 
-Sniffer mode defaults to OFF at boot — no `Serial.write` from the sniffer path
-until the host opts in. The runtime gate exists because **any device-side
-`Serial.write` during a host MSP transaction stucks the C3 USB-CDC**. Throttling
-alone isn't enough — the gate must auto-pause around request/response
-round-trips.
+Sniffer mode defaults to OFF at boot. In bound and promiscuous mode the bound
+peer's ESP-NOW payloads are also passed through as they are; they are already
+MSP frames, such as `MSP_ELRS_BACKPACK_CRSF_TLM`.
 
-The wired-CRSF bridge is **always-on at boot** (no opt-in). Reuses
+Two rules keep the C3's USB-CDC reliable:
+
+- Only `loop()` writes to `Serial`. WiFi callbacks queue their frames.
+- Nothing is written while a host frame is part-way in
+  (`MSP::frameInProgress()`). Don't replace this with a timer after the last
+  host byte: continuous head tracking keeps such a timer from ever expiring.
+
+The wired-CRSF bridge is on by default. `0x0046` turns it off and on, and the
+choice is kept in NVS. See `docs/HARDWARE.md` for connecting an ELRS receiver.
+Reuses
 `GENERIC_CRC8(0xD5)` from `lib/CRC` — same polynomial as the canonical CRSF
 DVB-S2 table. Frames are forwarded verbatim; the 4-implementation drift list
 (coordination repo `/audit-protocols`) stays at 4.
@@ -150,10 +167,10 @@ When `ExpressLRS/Backpack` lands a TX-backpack fix:
 ```sh
 # In an upstream checkout
 git diff <prev-base>..<new-base> -- \
-  src/Tx_main.cpp src/module_*.cpp src/module_*.h \
+  src/Tx_main.cpp \
   src/options.cpp src/EspFlashStream.* \
   lib/MSP lib/CRC lib/BUTTON lib/DEVICE lib/EEPROM lib/LED \
-  lib/Channels lib/CrsfProtocol lib/MAVLink lib/WIFI lib/config lib/logging \
+  lib/CrsfProtocol lib/MAVLink lib/WIFI lib/config lib/logging \
   include/
 ```
 
@@ -165,7 +182,10 @@ points:
   guards).
 - `lib/MSP/msptypes.h` — opcodes `MSP_WAYBEAM_SNIFFER_CTRL` (0x42),
   `MSP_WAYBEAM_SNIFFED_CRSF` (0x43), `MSP_WAYBEAM_WIRED_CRSF` (0x44),
-  `MSP_WAYBEAM_INJECT_CRSF` (0x45).
+  `MSP_WAYBEAM_INJECT_CRSF` (0x45), `MSP_WAYBEAM_WIRED_CRSF_CTRL` (0x46),
+  `MSP_WAYBEAM_DIAG` (0x47).
+- `lib/MSP/msp.{h,cpp}` — 66-byte payload buffer, length check,
+  `frameInProgress()`.
 - `lib/BUTTON/devButton.cpp` — release-based gesture dispatch.
 - `lib/config/config.{h,cpp}` — `oled_dual` and `crsf_pass` NVS keys.
 

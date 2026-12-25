@@ -48,7 +48,8 @@ Recipe is in `README.md`. Touch-points to expect conflicts in:
 
 - `src/Tx_main.cpp` — sniffer ISR, MSP_WAYBEAM handlers, wired-CRSF pump,
   OLED loop, passthrough early branch.
-- `lib/MSP/msptypes.h` — Waybeam opcodes 0x42-0x45.
+- `lib/MSP/msptypes.h` — Waybeam opcodes 0x42-0x47.
+- `lib/MSP/msp.{h,cpp}` — payload length check, `frameInProgress()`.
 - `lib/BUTTON/devButton.cpp` — release-based gesture dispatch (~30 lines diff
   vs. upstream's mid-press long-hold callback).
 - `lib/config/config.{h,cpp}` — `oled_dual` / `crsf_pass` NVS keys.

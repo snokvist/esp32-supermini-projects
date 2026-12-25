@@ -17,6 +17,7 @@
 #include "options.h"
 #include "helpers.h"
 #include "crc.h"
+#include "frame_queue.h"
 
 #include "device.h"
 #include "devWIFI.h"
@@ -50,23 +51,27 @@ unsigned long rebootTime = 0;
   #define USB_CDC_SNIFFER_ENABLED 1
 #endif
 
-// last_host_rx_ms quiet-after-host gate is shared by sniffer + wired-CRSF
-// drainers — both need to back off briefly while a host MSP transaction is
-// in flight on the C3 USB-CDC.
 #if defined(USB_CDC_SNIFFER_ENABLED) || defined(USB_WIRED_CRSF_ENABLED)
-  #define USB_HOST_QUIET_GATE_ENABLED 1
+  #define USB_HOST_STREAM_ENABLED 1
 #endif
 
-#if defined(USB_HOST_QUIET_GATE_ENABLED)
-static unsigned long last_host_rx_ms = 0;
+#if defined(USB_HOST_STREAM_ENABLED)
+// A host frame that stalls mid-way for this long is abandoned, so a truncated
+// write can't hold the device -> host streams paused.
+static constexpr uint32_t HOST_FRAME_STALL_MS = 50;
+// USB buffer full for this long: the host is gone or not reading.
+static constexpr uint32_t USB_TX_STALL_MS = 250;
+static constexpr int USB_TX_MIN_SPACE = 280; // largest frame we send
+static uint32_t last_host_rx_ms = 0;
 static uint32_t host_in_bytes_total = 0;
 #endif
 
-#if defined(USB_WIRED_CRSF_ENABLED)
-  #ifndef USB_WIRED_CRSF_QUIET_AFTER_RX_MS
-    // Reuse the sniffer's host-quiet window so an inject + response can finish.
-    #define USB_WIRED_CRSF_QUIET_AFTER_RX_MS USB_SNIFFER_QUIET_AFTER_RX_MS
-  #endif
+#if defined(PLATFORM_ESP32)
+// ESP-NOW outbound counters, reported by MSP_WAYBEAM_DIAG. A climbing fail
+// count means the WiFi TX queue is rejecting sends.
+static uint32_t espnow_tx_ok       = 0;
+static uint32_t espnow_tx_fail     = 0;
+static int32_t  espnow_tx_last_err = 0;
 #endif
 
 #if defined(PLATFORM_ESP32)
@@ -80,13 +85,6 @@ static float    espnow_rate_hz = 0.0f;
 #endif
 
 #if defined(USB_CDC_SNIFFER_ENABLED)
-  #ifndef USB_SNIFFER_MIN_GAP_MS
-    #define USB_SNIFFER_MIN_GAP_MS 100
-  #endif
-  #ifndef USB_SNIFFER_QUIET_AFTER_RX_MS
-    #define USB_SNIFFER_QUIET_AFTER_RX_MS 0
-  #endif
-
 static constexpr size_t USB_SNIFFER_MAX_FRAME_SIZE = 280;
 static constexpr uint8_t USB_SNIFFER_MODE_OFF = 0;
 static constexpr uint8_t USB_SNIFFER_MODE_BOUND = 1;
@@ -96,51 +94,33 @@ static constexpr uint8_t USB_SNIFFER_FLAG_PROMISC_ACTIVE = 1 << 1;
 
 volatile uint8_t sniff_mode = USB_SNIFFER_MODE_OFF;
 volatile bool sniff_promiscuous_active = false;
-static uint8_t sniff_buf[USB_SNIFFER_MAX_FRAME_SIZE];
-static uint8_t sniff_write_buf[USB_SNIFFER_MAX_FRAME_SIZE];
-static size_t sniff_len = 0;
-static bool sniff_pending = false;
-static portMUX_TYPE sniff_mux = portMUX_INITIALIZER_UNLOCKED;
 
-static void StageSniffPayload(const uint8_t *data, size_t len)
+// Frames waiting to go to the host. Filled from the WiFi task (ESP-NOW and
+// promiscuous callbacks) and drained by loop(), which is the only place that
+// may write to Serial.
+static FrameQueue<16, USB_SNIFFER_MAX_FRAME_SIZE> host_queue;
+// Replies to host requests. Drained first, so sniffer traffic can't delay or
+// evict them.
+static FrameQueue<8, MSP_PORT_INBUF_SIZE + 9> reply_queue; // $X> + header(5) + payload + crc
+static portMUX_TYPE host_queue_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void QueueForHost(const uint8_t *data, size_t len)
 {
-  if (len == 0 || len > USB_SNIFFER_MAX_FRAME_SIZE)
-  {
-    return;
-  }
-
-  portENTER_CRITICAL(&sniff_mux);
-  memcpy(sniff_buf, data, len);
-  sniff_len = len;
-  sniff_pending = true;
-  portEXIT_CRITICAL(&sniff_mux);
+  portENTER_CRITICAL(&host_queue_mux);
+  host_queue.push(data, len);
+  portEXIT_CRITICAL(&host_queue_mux);
 }
 
-static bool TakeSniffPayload(size_t *len)
+static size_t TakeForHost(uint8_t *out, size_t space)
 {
-  bool copied = false;
-
-  portENTER_CRITICAL(&sniff_mux);
-  if (sniff_pending && sniff_len <= USB_SNIFFER_MAX_FRAME_SIZE)
+  portENTER_CRITICAL(&host_queue_mux);
+  size_t len = reply_queue.pop(out, space);
+  if (len == 0)
   {
-    *len = sniff_len;
-    memcpy(sniff_write_buf, sniff_buf, sniff_len);
-    sniff_pending = false;
-    copied = true;
+    len = host_queue.pop(out, space);
   }
-  portEXIT_CRITICAL(&sniff_mux);
-
-  return copied;
-}
-
-static bool IsBoundPeer(const uint8_t *mac_addr)
-{
-  return firmwareOptions.uid[0] == mac_addr[0] &&
-         firmwareOptions.uid[1] == mac_addr[1] &&
-         firmwareOptions.uid[2] == mac_addr[2] &&
-         firmwareOptions.uid[3] == mac_addr[3] &&
-         firmwareOptions.uid[4] == mac_addr[4] &&
-         firmwareOptions.uid[5] == mac_addr[5];
+  portEXIT_CRITICAL(&host_queue_mux);
+  return len;
 }
 
 static uint8_t crc8_dvb(uint8_t crc, uint8_t b)
@@ -149,9 +129,9 @@ static uint8_t crc8_dvb(uint8_t crc, uint8_t b)
   return crc8_dvb_instance.calc(crc ^ b);
 }
 
-// Build a $X> MSP V2 frame for MSP_WAYBEAM_SNIFFED_CRSF directly into the
-// staging buffer. Payload layout: mac(6) | rssi(1) | channel(1) | crsf_frame[N].
-static void StageSniffedCrsfFrame(const uint8_t *src_mac,
+// Build a $X> MSP V2 frame for MSP_WAYBEAM_SNIFFED_CRSF and queue it for the
+// host. Payload layout: mac(6) | rssi(1) | channel(1) | crsf_frame[N].
+static void QueueSniffedCrsfFrame(const uint8_t *src_mac,
                                   int8_t rssi,
                                   uint8_t channel,
                                   const uint8_t *payload,
@@ -201,7 +181,7 @@ static void StageSniffedCrsfFrame(const uint8_t *src_mac,
   }
   buf[pos++] = crc;
 
-  StageSniffPayload(buf, pos);
+  QueueForHost(buf, pos);
 }
 
 static const uint8_t *FindEspnowPayloadInActionFrame(const uint8_t *frame,
@@ -250,7 +230,9 @@ static const uint8_t *FindEspnowPayloadInActionFrame(const uint8_t *frame,
       return &frame[pos + 7]; // OUI(3) + type(1) + version(1)
     }
 
-    pos = element_end;
+    // The four random bytes ahead of the real element can look like an element
+    // header, so step by one rather than trusting this length.
+    ++pos;
   }
 
   return nullptr;
@@ -287,7 +269,7 @@ static void OnPromiscuousDataRecv(void *buf, wifi_promiscuous_pkt_type_t type)
   int8_t rssi = packet->rx_ctrl.rssi;
   uint8_t channel = packet->rx_ctrl.channel;
 
-  StageSniffedCrsfFrame(src_mac, rssi, channel, payload, payload_len);
+  QueueSniffedCrsfFrame(src_mac, rssi, channel, payload, payload_len);
 }
 
 static void ApplySnifferMode(uint8_t requested_mode)
@@ -368,7 +350,30 @@ void RebootIntoWifi(wifi_service_t service = WIFI_SERVICE_UPDATE)
   rebootTime = millis();
 }
 
-void ProcessMSPPacketFromPeer(mspPacket_t *packet)
+// Send an MSP packet to the host as one unit. Safe from the WiFi task: with
+// the sniffer compiled in it only queues, and loop() does the Serial write.
+static void SendMspToHost(mspPacket_t *packet)
+{
+#if defined(USB_CDC_SNIFFER_ENABLED)
+  uint8_t buf[MSP_PORT_INBUF_SIZE + 9];
+  size_t len = msp.convertToByteArray(packet, buf);
+  if (len > 0)
+  {
+    portENTER_CRITICAL(&host_queue_mux);
+    reply_queue.push(buf, len);
+    portEXIT_CRITICAL(&host_queue_mux);
+  }
+#else
+  msp.sendPacket(packet, &Serial);
+#endif
+}
+
+static bool IsBoundPeer(const uint8_t *mac_addr)
+{
+  return memcmp(mac_addr, firmwareOptions.uid, 6) == 0;
+}
+
+void ProcessMSPPacketFromPeer(mspPacket_t *packet, bool alreadySentToHost)
 {
   switch (packet->function) {
     case MSP_ELRS_REQU_VTX_PKT: {
@@ -382,12 +387,18 @@ void ProcessMSPPacketFromPeer(mspPacket_t *packet)
     }
     case MSP_ELRS_BACKPACK_SET_PTR: {
       DBGLN("MSP_ELRS_BACKPACK_SET_PTR...");
-      msp.sendPacket(packet, &Serial);
+      if (!alreadySentToHost)
+      {
+        SendMspToHost(packet);
+      }
       break;
     }
     case MSP_SET_VTX_CONFIG: {
       DBGLN("MSP_SET_VTX_CONFIG...");
-      msp.sendPacket(packet, &Serial);
+      if (!alreadySentToHost)
+      {
+        SendMspToHost(packet);
+      }
       break;
     }
   }
@@ -406,22 +417,25 @@ void OnDataRecv(const uint8_t * mac_addr, const uint8_t *data, int data_len)
   espnow_rx_packet_count++;
   espnow_last_rx_ms = millis();
 #endif
-#if defined(USB_CDC_SNIFFER_ENABLED)
-  // Stage the latest ESP-NOW payload for the main loop to write out.
-  // We DO NOT call Serial.write from this WiFi-task callback because on
-  // the C3's single core that starves the main loop's Serial.read,
-  // breaking host->firmware MSP injection. memcpy + flag is microseconds.
-  //
-  // In PROMISCUOUS mode we don't stage from this callback at all — the
-  // ESP32 Wi-Fi promiscuous callback (OnPromiscuousDataRecv) already sees
-  // every ESP-NOW frame on the channel, has access to rx rssi/channel,
-  // and emits MSP_WAYBEAM_SNIFFED_CRSF frames with the src_mac extracted
-  // from the 802.11 header. Staging from both callbacks would race and
-  // overwrite each other in the single-frame buffer.
-  bool bound_peer = IsBoundPeer(mac_addr);
-  if (sniff_mode == USB_SNIFFER_MODE_BOUND && bound_peer)
+  if (!IsBoundPeer(mac_addr))
   {
-    StageSniffPayload(data, static_cast<size_t>(data_len));
+    blinkLED();
+    return;
+  }
+
+  bool sent_to_host = false;
+#if defined(USB_CDC_SNIFFER_ENABLED)
+  // Queue the bound peer's traffic for loop() to write out. Never call
+  // Serial.write from this WiFi-task callback: it interleaves with loop()'s
+  // own writes and starves its Serial.read on the C3's single core.
+  //
+  // This also runs in PROMISCUOUS mode, so the host keeps decoding the bound
+  // peer's telemetry while OnPromiscuousDataRecv reports every sender
+  // (including this one) as MSP_WAYBEAM_SNIFFED_CRSF.
+  if (sniff_mode != USB_SNIFFER_MODE_OFF)
+  {
+    QueueForHost(data, static_cast<size_t>(data_len));
+    sent_to_host = true;
   }
 #endif
   MSP recv_msp;
@@ -431,20 +445,7 @@ void OnDataRecv(const uint8_t * mac_addr, const uint8_t *data, int data_len)
     if (recv_msp.processReceivedByte(data[i]))
     {
       // Finished processing a complete packet
-      // Only process packets from a bound MAC address
-#if defined(USB_CDC_SNIFFER_ENABLED)
-      if (bound_peer)
-#else
-      if (firmwareOptions.uid[0] == mac_addr[0] &&
-          firmwareOptions.uid[1] == mac_addr[1] &&
-          firmwareOptions.uid[2] == mac_addr[2] &&
-          firmwareOptions.uid[3] == mac_addr[3] &&
-          firmwareOptions.uid[4] == mac_addr[4] &&
-          firmwareOptions.uid[5] == mac_addr[5])
-#endif
-      {
-        ProcessMSPPacketFromPeer(recv_msp.getReceivedPacket());
-      }
+      ProcessMSPPacketFromPeer(recv_msp.getReceivedPacket(), sent_to_host);
       recv_msp.markPacketReceived();
     }
   }
@@ -461,7 +462,7 @@ void SendVersionResponse()
   {
     out.addByte(version[i]);
   }
-  msp.sendPacket(&out, &Serial);
+  SendMspToHost(&out);
 }
 
 #if defined(USB_CDC_SNIFFER_ENABLED)
@@ -478,7 +479,64 @@ static void SendSnifferAck()
     flags |= USB_SNIFFER_FLAG_PROMISC_ACTIVE;
   }
   out.addByte(flags);
-  msp.sendPacket(&out, &Serial);
+  SendMspToHost(&out);
+}
+#endif
+
+#if defined(USB_WIRED_CRSF_ENABLED)
+static void SendWiredCrsfState()
+{
+  mspPacket_t out;
+  out.reset();
+  out.makeResponse();
+  out.function = MSP_WAYBEAM_WIRED_CRSF_CTRL;
+  out.addByte(WiredCrsfIsEnabled() ? 1 : 0);
+  SendMspToHost(&out);
+}
+#endif
+
+#if defined(PLATFORM_ESP32)
+static void AddU32(mspPacket_t &out, uint32_t v)
+{
+  for (int shift = 0; shift < 32; shift += 8)
+  {
+    out.addByte((v >> shift) & 0xFF);
+  }
+}
+
+// Reply payload, little-endian. Fields are only ever appended:
+//   u32 espnow_tx_ok, u32 espnow_tx_fail, i32 espnow_tx_last_err,
+//   u8  wired_crsf_enabled (0xFF = not built in),
+//   u32 wired_rx_frames, u32 wired_rx_invalid, u32 host_frames_dropped
+static void SendDiagResponse()
+{
+  uint8_t wired_enabled = 0xFF;
+  uint32_t wired_frames = 0;
+  uint32_t wired_invalid = 0;
+  uint32_t dropped = 0;
+#if defined(USB_WIRED_CRSF_ENABLED)
+  const WiredCrsfStats &wired = WiredCrsfGetStats();
+  wired_enabled = WiredCrsfIsEnabled() ? 1 : 0;
+  wired_frames = wired.rx_packets;
+  wired_invalid = wired.rx_invalid;
+  dropped += WiredCrsfDroppedFrames();
+#endif
+#if defined(USB_CDC_SNIFFER_ENABLED)
+  dropped += host_queue.dropped() + reply_queue.dropped();
+#endif
+
+  mspPacket_t out;
+  out.reset();
+  out.makeResponse();
+  out.function = MSP_WAYBEAM_DIAG;
+  AddU32(out, espnow_tx_ok);
+  AddU32(out, espnow_tx_fail);
+  AddU32(out, (uint32_t)espnow_tx_last_err);
+  out.addByte(wired_enabled);
+  AddU32(out, wired_frames);
+  AddU32(out, wired_invalid);
+  AddU32(out, dropped);
+  SendMspToHost(&out);
 }
 #endif
 
@@ -560,6 +618,21 @@ void ProcessMSPPacketFromTX(mspPacket_t *packet)
     // a malformed host frame can never blast garbage onto the receiver UART.
     WiredCrsfInjectFromHost(packet->payload, packet->payloadSize);
     break;
+
+  case MSP_WAYBEAM_WIRED_CRSF_CTRL:
+    // Empty payload queries, [0|1] sets. The reply is the resulting state.
+    if (packet->payloadSize >= 1)
+    {
+      WiredCrsfSetEnabled(packet->payload[0] != 0);
+    }
+    SendWiredCrsfState();
+    break;
+#endif
+
+#if defined(PLATFORM_ESP32)
+  case MSP_WAYBEAM_DIAG:
+    SendDiagResponse();
+    break;
 #endif
 
   case MSP_ELRS_BACKPACK_SET_HEAD_TRACKING:
@@ -587,6 +660,10 @@ void ProcessMSPPacketFromTX(mspPacket_t *packet)
     break;
 
   case MSP_ELRS_BIND:
+    if (packet->payloadSize < 6)
+    {
+      break;
+    }
     DBG("MSP_ELRS_BIND = ");
     for (int i = 0; i < 6; i++)
     {
@@ -627,14 +704,28 @@ void sendMSPViaEspnow(mspPacket_t *packet)
     return;
   }
 
+  int err;
   if (packet->function == MSP_ELRS_BIND)
   {
-    esp_now_send(bindingAddress, (uint8_t *) &nowDataOutput, packetSize); // Send Bind packet with the broadcast address
+    err = esp_now_send(bindingAddress, (uint8_t *) &nowDataOutput, packetSize); // Send Bind packet with the broadcast address
   }
   else
   {
-    esp_now_send(firmwareOptions.uid, (uint8_t *) &nowDataOutput, packetSize);
+    err = esp_now_send(firmwareOptions.uid, (uint8_t *) &nowDataOutput, packetSize);
   }
+#if defined(PLATFORM_ESP32)
+  if (err == ESP_OK)
+  {
+    espnow_tx_ok++;
+  }
+  else
+  {
+    espnow_tx_fail++;
+    espnow_tx_last_err = err;
+  }
+#else
+  (void)err;
+#endif
 
   blinkLED();
 }
@@ -745,6 +836,10 @@ void setup()
   LOGGING_UART.setDebugOutput(true);
 #endif
   Serial.setRxBufferSize(4096);
+#if defined(USB_HOST_STREAM_ENABLED)
+  // The 256-byte default is smaller than the largest sniffed frame.
+  Serial.setTxBufferSize(2048);
+#endif
   Serial.begin(460800);
 #if defined(USB_CDC_SNIFFER_ENABLED)
   // HWCDC: drop sniffer bytes on overflow instead of blocking the main loop.
@@ -876,9 +971,7 @@ void loop()
   if (Serial.available())
   {
     uint8_t c = Serial.read();
-#if defined(USB_HOST_QUIET_GATE_ENABLED)
-    // Tell the device->host drainers (sniffer + wired-CRSF) to back off
-    // briefly so a host->firmware MSP transaction can complete unimpeded.
+#if defined(USB_HOST_STREAM_ENABLED)
     last_host_rx_ms = millis();
     host_in_bytes_total++;
 #endif
@@ -903,48 +996,59 @@ void loop()
     sendCached = false;
   }
 
-#if defined(USB_HOST_QUIET_GATE_ENABLED)
-  // Single host-quiet gate shared by both drainers below.
-  unsigned long now_ms = millis();
-  bool host_rx_active = false;
-  #if defined(USB_CDC_SNIFFER_ENABLED)
-    host_rx_active = (now_ms - last_host_rx_ms) < USB_SNIFFER_QUIET_AFTER_RX_MS;
-  #endif
+#if defined(USB_HOST_STREAM_ENABLED)
+  // Hold device -> host writes only while a host frame is part-way in. This
+  // used to be a 500 ms timer after any host byte, which never expired under
+  // continuous head-tracking and silenced both streams below.
+  uint32_t now_ms = millis();
+  if (msp.frameInProgress() && Serial.available() == 0 &&
+      (now_ms - last_host_rx_ms) >= HOST_FRAME_STALL_MS)
+  {
+    msp.markPacketReceived(); // back to idle
+  }
+  bool host_in_frame = msp.frameInProgress();
+
+  // Frames are only written when they fit, but after an unplug HWCDC may need
+  // a write() or flush() to restart its transmit interrupt. Without this a full
+  // buffer would stay full after replugging. With a 0 ms TX timeout, flush()
+  // discards the stale bytes and lets the next write restart it.
+  static uint32_t last_usb_space_ms = 0;
+  if (Serial.availableForWrite() >= USB_TX_MIN_SPACE)
+  {
+    last_usb_space_ms = now_ms;
+  }
+  else if ((now_ms - last_usb_space_ms) >= USB_TX_STALL_MS)
+  {
+    Serial.flush();
+    last_usb_space_ms = now_ms;
+  }
 #endif
 
 #if defined(USB_CDC_SNIFFER_ENABLED)
-  // Drain the staged ESP-NOW payload into Serial here — same task as
-  // Serial.read above, so they don't fight. Throttle to USB_SNIFFER_MIN_GAP_MS
-  // and pause for USB_SNIFFER_QUIET_AFTER_RX_MS after the host last sent us
-  // bytes so an inject + response can finish unimpeded.
-  static unsigned long last_sniff_ms = 0;
-  if ((now_ms - last_sniff_ms) >= USB_SNIFFER_MIN_GAP_MS && !host_rx_active) {
-    size_t len = 0;
-    if (TakeSniffPayload(&len)) {
-      if (Serial.availableForWrite() >= (int)len) {
-        Serial.write(sniff_write_buf, len);
-      }
-      last_sniff_ms = now_ms;
+  // One frame per loop() pass. If the USB buffer is full the frame stays
+  // queued, and the queue drops its oldest entries if that lasts.
+  if (!host_in_frame)
+  {
+    static uint8_t host_out[USB_SNIFFER_MAX_FRAME_SIZE];
+    size_t len = TakeForHost(host_out, Serial.availableForWrite());
+    if (len > 0)
+    {
+      Serial.write(host_out, len);
     }
   }
 #endif
 
 #if defined(USB_WIRED_CRSF_ENABLED)
-  // Pump the UART1 RX queue, validate frames, stage one at a time.
+  // Pump the UART1 RX buffer, validate frames and queue them.
   WiredCrsfPoll();
 
-  // Drain wired-CRSF staged frames with their own gap timer. Tighter than
-  // the sniffer (15 ms vs. 100 ms) because RC at 50 Hz needs ~20 ms cadence
-  // and these are deterministic 26-byte frames, not promiscuous spam.
-  static unsigned long last_wired_drain_ms = 0;
-  if ((now_ms - last_wired_drain_ms) >= USB_WIRED_CRSF_MIN_GAP_MS && !host_rx_active) {
+  if (!host_in_frame)
+  {
     static uint8_t wired_out[WIRED_CRSF_MSP_MAX_BYTES];
-    size_t len = 0;
-    if (WiredCrsfTakeStaged(&len, wired_out, sizeof(wired_out))) {
-      if (Serial.availableForWrite() >= (int)len) {
-        Serial.write(wired_out, len);
-      }
-      last_wired_drain_ms = now_ms;
+    size_t len = WiredCrsfTakeQueued(wired_out, Serial.availableForWrite());
+    if (len > 0)
+    {
+      Serial.write(wired_out, len);
     }
   }
 #endif
@@ -977,7 +1081,7 @@ void loop()
     s.sniff_mode           = sniff_mode;
     s.sniff_promisc_active = sniff_promiscuous_active;
   #endif
-  #if defined(USB_HOST_QUIET_GATE_ENABLED)
+  #if defined(USB_HOST_STREAM_ENABLED)
     s.host_in_bytes  = host_in_bytes_total;
   #endif
     s.host_out_bytes = 0; // not tracked yet
