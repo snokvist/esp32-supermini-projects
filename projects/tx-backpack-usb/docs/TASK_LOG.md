@@ -159,5 +159,5 @@ Notes:
 - ExpressLRS 3.5.6 uses only band and channel from a backpack VTX change. It
   ignores power and pit mode (from its source)
 - ExpressLRS 3.5.6 goes back to the sticks 1 s after the last head-tracking
-  value, so unplugging the board while head tracking runs is safe (from its
-  source)
+  value (from its source). Unplugging the board while head tracking runs
+  doesn't leave the channels stuck, but they jump back
