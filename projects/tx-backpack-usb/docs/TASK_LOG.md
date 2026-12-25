@@ -90,6 +90,8 @@ Seen on hardware:
   stays at 4.2/s during 25 Hz head tracking; Promiscuous is restored after
   unplugging and replugging the phone cable; the backpack link card clears about
   3 s after the transmitter goes off (it used to keep showing LQ 100) and recovers
+- Final build after review: normal mode with 0 CRC errors, passthrough with 3124
+  valid CRSF frames in 15 s, and the BOOT hold in both directions
 
 Seen on hardware, but tested another way than planned:
 
@@ -108,3 +110,5 @@ Not seen on hardware:
 Known, not fixed:
 
 - MAVLink WiFi mode: see the previous entry
+- Passthrough: a host that reopens the port first gets up to about 6 kB of old
+  data, and a host burst over 4096 bytes can lose data
