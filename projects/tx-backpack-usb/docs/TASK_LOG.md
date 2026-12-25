@@ -117,8 +117,8 @@ Known, not fixed:
   after leaving passthrough: the board then started in WiFi mode, with wired data
   but no backpack telemetry. The tap is now ignored in passthrough. This had
   happened in the final build check above
-- Passthrough discards its backlog after 250 ms without a reader, so a host that
-  opens the port later gets live data
+- Passthrough discards its backlog once the USB buffer has been full for 250 ms,
+  so a host that opens the port later gets at most about 2 kB of old data (was 6)
 - MAVLink WiFi mode drops an uplink packet that doesn't fit in the USB buffer
   instead of blocking `loop()`. Not tried on hardware
 
