@@ -143,6 +143,9 @@ Seen on hardware (board on the phone, transmitter and XR2 on):
 - VTX change: the transmitter resent its setting three times. Only its own
   current values were sent, so a real change is not tried
 - Telemetry modes Off, ESP-NOW and WiFi
+- Drone with ELRS telemetry on, transmitter's backpack on ESPNOW: link
+  statistics, battery, attitude and flight mode reach the host and keep updating
+  (read for 30 s). Values were not compared with the flight controller
 
 Notes:
 
@@ -152,5 +155,3 @@ Notes:
   0 failed while bound to an address nobody has
 - ExpressLRS 3.5.6 uses only band and channel from a backpack VTX change. It
   ignores power and pit mode (from its source)
-
-Not tried: live battery and attitude data from a flight controller.
