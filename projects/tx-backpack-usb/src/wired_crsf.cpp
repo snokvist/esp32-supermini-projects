@@ -3,9 +3,11 @@
 #if defined(USB_WIRED_CRSF_ENABLED)
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <string.h>
 #include "msptypes.h"
 #include "crc.h"
+#include "frame_queue.h"
 
 // CRSF wire constants
 static constexpr uint8_t CRSF_ADDR_FC          = 0xC8;
@@ -30,10 +32,10 @@ static constexpr size_t WIRED_RX_BUF = CRSF_MAX_PACKET * 2 + 4;
 static uint8_t  gRxBuf[WIRED_RX_BUF];
 static size_t   gRxLen = 0;
 
-// Staged wrapped MSP frame for the main-loop drainer
-static uint8_t  gStageBuf[WIRED_MSP_MAX_FRAME];
-static size_t   gStageLen = 0;
-static bool     gStagePending = false;
+// Wrapped MSP frames waiting for the main-loop drainer. RC frames share one
+// slot (newest wins) so a fast link can't push out link statistics.
+static constexpr uint8_t TAG_RC = 1;
+static FrameQueue<8, WIRED_MSP_MAX_FRAME> gQueue;
 
 // Stats
 static WiredCrsfStats gStats = {};
@@ -41,6 +43,11 @@ static WiredCrsfStats gStats = {};
 // Rate window (1 s)
 static uint32_t gRateWindowStartMs = 0;
 static uint32_t gRateWindowCount = 0;
+
+// Runtime enable, persisted in NVS. Default on.
+static bool gEnabled = true;
+static constexpr const char *kPrefsNs  = "waybeam_bp";
+static constexpr const char *kPrefsKey = "wired_en";
 
 // CRC8 DVB-S2 (poly 0xD5) — same polynomial as the canonical CRSF impl.
 // Local instance keeps this module self-contained; runtime-built table is
@@ -107,17 +114,12 @@ static size_t BuildMspWrap(uint16_t function,
   return pos;
 }
 
-static void StageWrapped(const uint8_t *crsf, size_t crsf_len)
+static void QueueWrapped(const uint8_t *crsf, size_t crsf_len, uint8_t tag)
 {
-  // drop-oldest single-slot policy
+  uint8_t buf[WIRED_MSP_MAX_FRAME];
   size_t built = BuildMspWrap(MSP_WAYBEAM_WIRED_CRSF, crsf, crsf_len,
-                              gStageBuf, sizeof(gStageBuf));
-  if (built == 0)
-  {
-    return;
-  }
-  gStageLen = built;
-  gStagePending = true;
+                              buf, sizeof(buf));
+  gQueue.push(buf, built, tag);
 }
 
 // Frame: [addr, len, type, payload..., crc]. Already-validated frames
@@ -138,7 +140,7 @@ static void EmitValidFrame(const uint8_t *frame, uint8_t frame_size)
   }
 
   // Forward verbatim regardless of type (per requirement: forward all).
-  StageWrapped(frame, frame_size);
+  QueueWrapped(frame, frame_size, type == CRSF_TYPE_RC_PACKED ? TAG_RC : 0);
 }
 
 static inline bool IsCrsfAddr(uint8_t a)
@@ -191,18 +193,63 @@ static void TryParse()
   }
 }
 
-void WiredCrsfInit()
+static void OpenUart()
 {
+  gRxLen = 0;
+  gQueue.clear();
+  memset(&gStats, 0, sizeof(gStats));
+  gRateWindowStartMs = millis();
+  gRateWindowCount = 0;
   gWiredUart.setRxBufferSize(512);
   gWiredUart.begin(USB_WIRED_CRSF_BAUD, SERIAL_8N1,
                    USB_WIRED_CRSF_RX_PIN, USB_WIRED_CRSF_TX_PIN);
   gReady = true;
-  gRxLen = 0;
-  gStagePending = false;
-  gStageLen = 0;
-  memset(&gStats, 0, sizeof(gStats));
-  gRateWindowStartMs = millis();
-  gRateWindowCount = 0;
+}
+
+void WiredCrsfInit()
+{
+  Preferences prefs;
+  if (prefs.begin(kPrefsNs, /*read-only=*/true))
+  {
+    gEnabled = prefs.getBool(kPrefsKey, true);
+    prefs.end();
+  }
+  if (gEnabled)
+  {
+    OpenUart();
+  }
+}
+
+void WiredCrsfSetEnabled(bool enabled)
+{
+  if (enabled == gEnabled) return;
+  gEnabled = enabled;
+
+  Preferences prefs;
+  if (prefs.begin(kPrefsNs, /*read-only=*/false))
+  {
+    prefs.putBool(kPrefsKey, enabled);
+    prefs.end();
+  }
+
+  if (enabled)
+  {
+    OpenUart();
+  }
+  else
+  {
+    // Detach the UART itself so its RX interrupt stops too.
+    gReady = false;
+    gWiredUart.end();
+    gRxLen = 0;
+    gQueue.clear();
+    memset(&gStats, 0, sizeof(gStats));
+  }
+}
+
+bool WiredCrsfIsEnabled()
+{
+  return gEnabled;
 }
 
 void WiredCrsfPoll()
@@ -214,10 +261,9 @@ void WiredCrsfPoll()
   {
     if (gRxLen >= sizeof(gRxBuf))
     {
-      // Buffer pressure: drop oldest byte. Should only happen on a
-      // sustained desync; healthy traffic drains via TryParse().
-      memmove(gRxBuf, gRxBuf + 1, --gRxLen);
-      gStats.rx_invalid++;
+      // Always frees space: the buffer holds more than one maximum-size
+      // frame, so TryParse() can either emit or slide past the head.
+      TryParse();
     }
     int b = gWiredUart.read();
     if (b < 0) break;
@@ -242,14 +288,14 @@ void WiredCrsfPoll()
   }
 }
 
-bool WiredCrsfTakeStaged(size_t *len, uint8_t *out, size_t out_max)
+size_t WiredCrsfTakeQueued(uint8_t *out, size_t space)
 {
-  if (!gStagePending) return false;
-  if (gStageLen > out_max) { gStats.rx_oversize_dropped++; gStagePending = false; return false; }
-  memcpy(out, gStageBuf, gStageLen);
-  *len = gStageLen;
-  gStagePending = false;
-  return true;
+  return gQueue.pop(out, space);
+}
+
+uint32_t WiredCrsfDroppedFrames()
+{
+  return gQueue.dropped();
 }
 
 void WiredCrsfInjectFromHost(const uint8_t *crsf_frame, size_t len)

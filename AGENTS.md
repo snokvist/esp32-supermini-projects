@@ -4,7 +4,7 @@ Operating guide for AI agent sessions. Read this first, then act.
 
 ## Repo at a Glance
 
-Monorepo of ESP32 PlatformIO/Arduino projects. Four active firmware projects under `projects/`:
+Monorepo of ESP32 PlatformIO/Arduino projects. Main firmware projects under `projects/`:
 
 | Project | Board | What it does |
 |---------|-------|-------------|
@@ -12,6 +12,7 @@ Monorepo of ESP32 PlatformIO/Arduino projects. Four active firmware projects und
 | `t-display-s3-screen-demo` | LilyGO T-Display-S3 | GFX library UI demo |
 | `t-display-s3-lvgl-demo` | LilyGO T-Display-S3 | LVGL 8.3.11 tabbed UI |
 | `waybeam-connect` | ESP32-C3 SuperMini | PPM→CRSF bridge, servo PWM, web config, NVS |
+| `tx-backpack-usb` | ESP32-C3 SuperMini | ELRS backpack USB sniffer/injector, wired CRSF receiver bridge |
 
 Key paths: `scripts/` (setup, scaffolding), `templates/` (project starter), `docs/` (SETUP.md, WORKFLOW.md).
 

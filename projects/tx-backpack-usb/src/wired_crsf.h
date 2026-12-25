@@ -18,10 +18,6 @@
 #ifndef USB_WIRED_CRSF_BAUD
   #define USB_WIRED_CRSF_BAUD 420000
 #endif
-#ifndef USB_WIRED_CRSF_MIN_GAP_MS
-  #define USB_WIRED_CRSF_MIN_GAP_MS 5
-#endif
-
 // Max bytes a wrapped MSP frame can produce (wire size). Use this to size
 // the drainer's scratch buffer in Tx_main.cpp.
 // CRSF max wire packet = 1 (addr) + 1 (len) + 64 (max len byte) = 66.
@@ -32,7 +28,6 @@ struct WiredCrsfStats
 {
   uint32_t rx_packets;
   uint32_t rx_invalid;
-  uint32_t rx_oversize_dropped;
   uint32_t tx_packets;
   uint32_t tx_dropped;
   uint32_t last_rx_ms;
@@ -44,11 +39,18 @@ struct WiredCrsfStats
 };
 
 void WiredCrsfInit();
-// Drain UART RX, validate frames, stage one wrapped MSP for the host.
+// Drain UART RX, validate frames, queue wrapped MSP frames for the host.
 // Call from loop() — same task as Serial.read.
 void WiredCrsfPoll();
-// Returns true and fills out if a staged wrapped MSP frame is ready to flush.
-bool WiredCrsfTakeStaged(size_t *len, uint8_t *out, size_t out_max);
+// Pops the oldest queued frame into `out` if it fits in `space` bytes. `out`
+// must hold WIRED_CRSF_MSP_MAX_BYTES. Returns its length, or 0 if none.
+size_t WiredCrsfTakeQueued(uint8_t *out, size_t space);
+// Frames discarded because the host was not reading fast enough.
+uint32_t WiredCrsfDroppedFrames();
+// Enable or disable the wired path, persisted in NVS. Disabling detaches
+// UART1 completely.
+void WiredCrsfSetEnabled(bool enabled);
+bool WiredCrsfIsEnabled();
 // Host -> wire: emit a raw CRSF frame on UART1 TX.
 // crsf_frame must include addr|len|type|payload|crc verbatim.
 void WiredCrsfInjectFromHost(const uint8_t *crsf_frame, size_t len);

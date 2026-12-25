@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include "usb_tx_finish.h"
 #include "wired_crsf.h"      // for USB_WIRED_CRSF_RX_PIN / TX_PIN / BAUD
 #include "oled_dashboard.h"
 #include "device.h"
@@ -79,7 +80,9 @@ void runPassthroughForever()
   // Drop on overflow rather than block — same rationale as the sniffer.
   Serial.setTxTimeoutMs(0);
 
-  gPassthroughUart.setRxBufferSize(512);
+  // An OLED refresh blocks this loop for about 25 ms, which is over 1 kB at
+  // 420 kbaud.
+  gPassthroughUart.setRxBufferSize(4096);
   gPassthroughUart.begin(USB_WIRED_CRSF_BAUD,
                          SERIAL_8N1,
                          USB_WIRED_CRSF_RX_PIN,
@@ -109,64 +112,44 @@ void runPassthroughForever()
 
   uint32_t usb_to_uart   = 0;
   uint32_t uart_to_usb   = 0;
-  uint32_t dropped_uart  = 0;     // bytes dropped UART->USB when HWCDC TX full
-  uint32_t dropped_usb   = 0;     // bytes dropped USB->UART when UART1 TX full
   uint32_t last_btn_ms   = 0;
   uint8_t  buf[256];
 
   for (;;)
   {
-    // USB->UART
-    int n = Serial.available();
+    // USB->UART. Take only what the UART can accept; the rest waits in the USB
+    // RX buffer. USB is far faster than 420 kbaud, so dropping here would
+    // corrupt any burst, such as flashing the receiver with esptool. HWCDC
+    // discards what doesn't fit in that buffer, so keep bursts below its size.
+    int n = min(Serial.available(), gPassthroughUart.availableForWrite());
     if (n > 0)
     {
       if (n > (int)sizeof(buf)) n = sizeof(buf);
       int got = Serial.read(buf, n);
       if (got > 0)
       {
-        // UART1 TX FIFO at 420 kbps drains fast (~6 µs/byte) but a host
-        // burst can still outpace it. Drop on overflow rather than block
-        // the pump.
-        int can = gPassthroughUart.availableForWrite();
-        if (can >= got)
-        {
-          gPassthroughUart.write(buf, (size_t)got);
-          usb_to_uart += (uint32_t)got;
-        }
-        else
-        {
-          dropped_usb += (uint32_t)got;
-        }
+        usb_to_uart += gPassthroughUart.write(buf, (size_t)got);
       }
     }
 
-    // UART->USB
-    n = gPassthroughUart.available();
+    // UART->USB. Never offer more than fits: with a full TX buffer
+    // Serial.write can block even with setTxTimeoutMs(0). What doesn't fit
+    // waits in the UART RX buffer.
+    bool usb_wrote = false;
+    n = min(gPassthroughUart.available(), Serial.availableForWrite());
     if (n > 0)
     {
       if (n > (int)sizeof(buf)) n = sizeof(buf);
       int got = gPassthroughUart.read(buf, n);
       if (got > 0)
       {
-        // Critical: when no host is draining /dev/ttyACM0 (or it stalls),
-        // the HWCDC TX ringbuffer fills and Serial.write can block even
-        // with setTxTimeoutMs(0). The existing wired-CRSF drainer in
-        // Tx_main.cpp uses the same guard. Drop on overflow keeps the
-        // pump (and the BOOT-button exit) responsive.
-        int can = Serial.availableForWrite();
-        if (can >= got)
-        {
-          Serial.write(buf, (size_t)got);
-          uart_to_usb += (uint32_t)got;
-        }
-        else
-        {
-          dropped_uart += (uint32_t)got;
-        }
+        uart_to_usb += Serial.write(buf, (size_t)got);
+        usb_wrote = true;
       }
     }
 
     uint32_t now_ms = millis();
+    UsbTxFinish(now_ms, usb_wrote);
 
     // Throttle button polling to 25 ms — the Button class's 3-sample
     // debounce assumes update() is called at ~MS_DEBOUNCE intervals.
@@ -192,8 +175,7 @@ void runPassthroughForever()
 #endif
 
 #if defined(OLED_DASHBOARD) && defined(PLATFORM_ESP32)
-    OledDashboardPassthroughTick(now_ms, usb_to_uart, uart_to_usb,
-                                 dropped_uart, dropped_usb);
+    OledDashboardPassthroughTick(now_ms, usb_to_uart, uart_to_usb);
 #endif
 
     // Yield once per iteration so IDLE0 runs and feeds the task

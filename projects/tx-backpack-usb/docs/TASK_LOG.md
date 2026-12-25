@@ -1,0 +1,114 @@
+# Task Log - tx-backpack-usb
+
+Use this file as a running implementation log.
+
+## Entries
+
+### 2026-05-01 - Project Created
+
+- Extracted from `snokvist/Backpack` (#24), then trimmed (#25)
+
+### 2026-12-25 - Host link fixes, firmware consolidation, ELRS receiver support
+
+Fixed:
+
+- MSP parser wrote past its 64-byte buffer when a frame declared a longer
+  payload. Any ESP-NOW sender in range could trigger it. Oversize frames are
+  now rejected and the buffer holds a full 66-byte CRSF frame.
+- Frames from unbound senders are dropped before parsing.
+- Device → host streams stopped for as long as the host kept sending, because
+  any host byte paused them for 500 ms. They now pause only while a host frame
+  is part-way in.
+- Sniffer kept one frame and sent at most 10 per second. It now queues 16 and
+  sends as fast as USB accepts them.
+- Peer frames were written to USB from the WiFi task and delivered twice in
+  bound mode. All USB writes now happen in `loop()`.
+- Promiscuous mode hid the bound peer's telemetry from the host.
+- CRSF passthrough dropped USB → receiver data whenever the UART was busy, so a
+  receiver could not be flashed through it. It now waits instead.
+- WiFi credential copies and the MAVLink UDP read are bounded.
+
+Ported by hand from unmerged `snokvist/Backpack` branches:
+
+- `feature/parser-state-quiet-gate`: `MSP::frameInProgress()`
+- `feature/wired-crsf-runtime-ctrl`: `0x46` wired receiver on/off, `0x47`
+  diagnostics (extended with three counters)
+
+ELRS receiver on GPIO 20/21:
+
+- Link statistics are no longer overwritten by RC frames
+- Parsing keeps up with a full UART buffer after an OLED refresh
+- Wiring, receiver setup and bring-up in `HARDWARE.md`
+
+Validation:
+
+- `pio run` and `pio test -e native` pass (address and undefined-behaviour
+  sanitizers on)
+- **Not flashed.** No board was available, so nothing here is confirmed on
+  hardware
+
+Next steps:
+
+- USB replug while the board stays powered, using a self-powered hub and
+  unplugging its upstream cable (not the 5V pin, see `HARDWARE.md`). Do it once
+  with the stream idle and once mid-stream; data must resume. HWCDC needs a
+  nudge here (`USB_TX_STALL_MS` in `Tx_main.cpp`), so far only checked against
+  its source
+- Flash and check: version reply, sniffer in all three modes, telemetry while
+  head tracking streams at 25 Hz, `diag`, wired on/off across a reboot
+- Connect an ELRS receiver and follow the `HARDWARE.md` checklist
+- Known, not fixed: in MAVLink WiFi mode a full USB buffer can block `loop()`
+  (`lib/MAVLink/MAVLink.cpp`, unguarded `Serial.write`)
+- Deferred: custom receiver firmware that scans for unknown transmitters, and
+  using a receiver as a transmitter
+
+### 2026-12-25 - Hardware verification
+
+Setup: ESP32-C3 SuperMini, RadioMaster XR2 (2.4 GHz) on GPIO 20/21, a
+transmitter on ExpressLRS 3.5.x with its backpack set to ESPNOW, a Linux PC and
+a Galaxy S22 (Android 16).
+
+Found and fixed (`fe76044`), measured by streaming known data from the XR2's
+bootloader through passthrough:
+
+- Receiver → host data was lost during OLED refreshes: 18 of 27 4 kB packets
+  before, 0 of 92 after
+- Data ending on a full 64-byte USB packet reached the host late: 5 of 7840
+  packets before, 0 of 7845 after
+
+Seen on hardware:
+
+- Flash with separate bootloader, partition and app images; stable enumeration
+- `version`, `diag`, sniffer off / bound / promiscuous
+- Backpack telemetry in bound and promiscuous mode, about -40 dBm
+- XR2 flashed with ExpressLRS 3.5.6 through CRSF passthrough
+- `0x0044` frames, RC channels, negative RSSI, over 8000 frames with 0 invalid
+  and 0 dropped. Transmitter off: channels stop and LQ goes to 0; both recover
+- `wired off` survives a reboot; `wired on` restores the stream
+- App: negative RSSI on both link cards; channels clear 3 s after the last
+  frame; Promiscuous picked 0 to 1 s after connecting sticks (5 of 5); telemetry
+  stays at 4.2/s during 25 Hz head tracking; Promiscuous is restored after
+  unplugging and replugging the phone cable; the backpack link card clears about
+  3 s after the transmitter goes off (it used to keep showing LQ 100) and recovers
+- Final build after review: normal mode with 0 CRC errors, passthrough with 3124
+  valid CRSF frames in 15 s, and the BOOT hold in both directions
+
+Seen on hardware, but tested another way than planned:
+
+- USB replug with the board powered, once idle and twice mid-stream: data
+  resumed each time with 0 CRC errors. Done by switching the PC's USB port off
+  and on, **not by pulling a cable**, as no self-powered hub was available
+- App: a sniffed peer expires after 30 s. The peer was silenced by turning the
+  sniffer off, not by turning the transmitter off
+
+Not seen on hardware:
+
+- Pulling the upstream cable of a self-powered hub
+- Flashing a receiver over WiFi: the XR2 did not run ExpressLRS beforehand
+- `MSP_WAYBEAM_INJECT_CRSF`, rebinding, VTX control and MAVLink mode
+
+Known, not fixed:
+
+- MAVLink WiFi mode: see the previous entry
+- Passthrough: a host that reopens the port first gets up to about 6 kB of old
+  data, and a host burst over 4096 bytes can lose data

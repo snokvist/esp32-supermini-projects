@@ -376,8 +376,8 @@ static void WebUpdateSetHome(AsyncWebServerRequest *request)
   String password = request->arg("password");
 
   DBGLN("Setting home network %s", ssid.c_str());
-  strcpy(station_ssid, ssid.c_str());
-  strcpy(station_password, password.c_str());
+  strlcpy(station_ssid, ssid.c_str(), sizeof(station_ssid));
+  strlcpy(station_password, password.c_str(), sizeof(station_password));
   // Only save to config if we don't have a flashed wifi network
   if (firmwareOptions.home_wifi_ssid[0] == 0) {
     config.SetSSID(ssid.c_str());
@@ -923,8 +923,12 @@ static void HandleWebUpdate()
           gcsIP = mavlinkUDP.remoteIP(); // store the IP of the GCS so we can send to it directly
           gcsIPSet = true;
           uint8_t buf[MAVLINK_MAX_PACKET_LEN];
-          mavlinkUDP.read(buf, packetSize);
-          mavlink.ProcessMAVLinkFromGCS(buf, packetSize);
+          // Read it all: parsePacket() returns 0 while bytes are left over.
+          int len;
+          while ((len = mavlinkUDP.read(buf, sizeof(buf))) > 0)
+          {
+            mavlink.ProcessMAVLinkFromGCS(buf, len);
+          }
         }
       }
     }

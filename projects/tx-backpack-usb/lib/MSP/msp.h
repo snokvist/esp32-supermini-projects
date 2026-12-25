@@ -4,9 +4,10 @@
 
 // TODO: MSP_PORT_INBUF_SIZE should be changed to
 // dynamically allocate array length based on the payload size
-// Hardcoding payload size to 64 bytes for now, to allow enough space
-// for custom OSD text.
-#define MSP_PORT_INBUF_SIZE 64
+// Hardcoded for now. 66 bytes fits the largest CRSF frame the wired bridge
+// accepts (addr + len + 64) as well as custom OSD text (64). Frames that
+// declare a longer payload are rejected by the parser.
+#define MSP_PORT_INBUF_SIZE 66
 
 #define CHECK_PACKET_PARSING() \
   if (packet->readError) {\
@@ -58,7 +59,9 @@ typedef struct {
 
     void addByte(uint8_t b)
     {
-        payload[payloadSize++] = b;
+        if (payloadSize < MSP_PORT_INBUF_SIZE) {
+            payload[payloadSize++] = b;
+        }
     }
 
     void makeResponse()
@@ -90,6 +93,8 @@ class MSP
 public:
     MSP();
     bool            processReceivedByte(uint8_t c);
+    // True from the '$' magic byte until the frame completes or is rejected.
+    bool            frameInProgress() const { return m_inputState != MSP_IDLE; }
     mspPacket_t*    getReceivedPacket();
     void            markPacketReceived();
     bool            sendPacket(mspPacket_t* packet, Stream* port);
