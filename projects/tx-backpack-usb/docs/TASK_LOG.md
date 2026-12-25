@@ -61,3 +61,51 @@ Next steps:
   (`lib/MAVLink/MAVLink.cpp`, unguarded `Serial.write`)
 - Deferred: custom receiver firmware that scans for unknown transmitters, and
   using a receiver as a transmitter
+
+### 2026-12-25 - Hardware verification
+
+Setup: ESP32-C3 SuperMini, RadioMaster XR2 (2.4 GHz) on GPIO 20/21, a
+transmitter on ExpressLRS 3.5.x with its backpack set to ESPNOW, a Linux PC and
+a Galaxy S22 (Android 16).
+
+Found and fixed (`fe76044`), measured by streaming known data from the XR2's
+bootloader through passthrough:
+
+- Receiver → host data was lost during OLED refreshes: 18 of 27 4 kB packets
+  before, 0 of 92 after
+- Data ending on a full 64-byte USB packet reached the host late: 5 of 7840
+  packets before, 0 of 7845 after
+
+Seen on hardware:
+
+- Flash with separate bootloader, partition and app images; stable enumeration
+- `version`, `diag`, sniffer off / bound / promiscuous
+- Backpack telemetry in bound and promiscuous mode, about -40 dBm
+- XR2 flashed with ExpressLRS 3.5.6 through CRSF passthrough
+- `0x0044` frames, RC channels, negative RSSI, over 8000 frames with 0 invalid
+  and 0 dropped. Transmitter off: channels stop and LQ goes to 0; both recover
+- `wired off` survives a reboot; `wired on` restores the stream
+- App: negative RSSI on both link cards; channels clear 3 s after the last
+  frame; Promiscuous picked 0 to 1 s after connecting sticks (5 of 5); telemetry
+  stays at 4.2/s during 25 Hz head tracking
+
+Seen on hardware, but tested another way than planned:
+
+- USB replug with the board powered, once idle and twice mid-stream: data
+  resumed each time with 0 CRC errors. Done by switching the PC's USB port off
+  and on, **not by pulling a cable**, as no self-powered hub was available
+- App: a sniffed peer expires after 30 s. The peer was silenced by turning the
+  sniffer off, not by turning the transmitter off
+
+Not seen on hardware:
+
+- Pulling the upstream cable of a self-powered hub
+- App: sniffer mode restored after a phone cable replug (check still open)
+- Flashing a receiver over WiFi: the XR2 did not run ExpressLRS beforehand
+- `MSP_WAYBEAM_INJECT_CRSF`, rebinding, VTX control and MAVLink mode
+
+Known, not fixed:
+
+- App: the backpack **LINK** card keeps its last values when the transmitter
+  goes off, so a dead link still shows LQ 100. Only wired data expires
+- MAVLink WiFi mode: see the previous entry

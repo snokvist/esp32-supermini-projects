@@ -68,14 +68,17 @@ ExpressLRS Configurator. A wrong target can leave the receiver unbootable.
    network `ExpressLRS RX`, password `expresslrs`.
 2. Open `http://10.0.0.1` and upload the firmware file.
 
-**Through the SuperMini.** Use this if WiFi is not available. Not yet tried on
-hardware. Both signal wires are required, including RX → GPIO 21.
+**Through the SuperMini.** Use this if WiFi is not available. Tried on a
+RadioMaster XR2 (ExpressLRS 3.5.6). Both signal wires are required, including
+RX → GPIO 21.
 
 1. Put the receiver in its bootloader: hold its BOOT button, or bridge its boot
    pad to GND, while powering it up.
 2. Hold the SuperMini's BOOT button for 3 s or more to enter CRSF passthrough.
-   This reboots the SuperMini. If that also power-cycles the receiver, repeat
-   step 1 afterwards. Normal mode must be off: it only forwards CRSF frames.
+   This reboots the SuperMini. Repeat step 1 afterwards, powering up **only the
+   receiver**: the SuperMini's boot messages on GPIO 21 confuse a bootloader that
+   is already running. For the same reason, don't reset the SuperMini while
+   flashing. Normal mode must be off: it only forwards CRSF frames.
 3. Flash with the esptool bundled with ExpressLRS
    (`src/python/external/esptool`), using `--passthrough --baud 420000 --before
    no_reset`. The bridge runs at a fixed 420000 baud, and `--passthrough` keeps
@@ -94,13 +97,21 @@ If this fails, use a USB serial adapter on the receiver directly.
    lines. App: the **Wired receiver** section appears on the dashboard with a
    negative RSSI.
 4. Turn the transmitter off. Channels disappear from the app after 3 s. The
-   link card stays, because the receiver keeps sending statistics with LQ 0.
+   link card shows LQ 0, and disappears once the receiver stops sending
+   statistics (an XR2 sent about 20 in the first 10 s, then almost none).
 5. If nothing arrives, run `backpack-cli diag`:
 
 | `wired_crsf` | `wired_rx_frames` | `wired_rx_invalid` | Likely cause |
 |---|---|---|---|
 | disabled | – | – | Turned off: `backpack-cli wired on` |
-| enabled | 0 | 0 | TX wire or power |
+| enabled | 0 | 0 | TX wire or power, or the receiver has no link: see its LED |
 | enabled | above 0 but frozen | steady | Model Match mismatch (goes silent once linked) |
 | enabled | 0 | climbing | Wrong baud rate or serial protocol |
 | enabled | climbing | steady | Receiver is heard. LQ 0 means no radio link: check binding phrase and version |
+
+A receiver that blinks twice, pauses and repeats is in **binding mode** and
+sends nothing. ExpressLRS enters it after three quick power-ups. Remove its
+power for 10 s and reconnect it once. If it comes back, press **Bind** in the
+transmitter's ExpressLRS Lua script.
+
+If the board keeps dropping off USB on a phone, try another cable first.
