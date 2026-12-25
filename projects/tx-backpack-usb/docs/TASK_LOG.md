@@ -109,6 +109,15 @@ Not seen on hardware:
 
 Known, not fixed:
 
-- MAVLink WiFi mode: see the previous entry
-- Passthrough: a host that reopens the port first gets up to about 6 kB of old
-  data, and a host burst over 4096 bytes can lose data
+- Passthrough: a host burst over 4096 bytes can lose data
+
+### 2026-12-25 - Known issues
+
+- A short BOOT tap in passthrough saved a WiFi request that only took effect
+  after leaving passthrough: the board then started in WiFi mode, with wired data
+  but no backpack telemetry. The tap is now ignored in passthrough. This had
+  happened in the final build check above
+- Passthrough discards its backlog after 250 ms without a reader, so a host that
+  opens the port later gets live data
+- MAVLink WiFi mode drops an uplink packet that doesn't fit in the USB buffer
+  instead of blocking `loop()`. Not tried on hardware

@@ -4,6 +4,8 @@
 #include "hal/usb_serial_jtag_ll.h"
 
 #define USB_TX_BUFFER_SIZE 2048
+// USB buffer full for this long: the host is gone or not reading.
+static constexpr uint32_t USB_TX_STALL_MS = 250;
 
 // The host holds back received data until a USB packet shorter than 64 bytes
 // arrives. HWCDC doesn't send one when a write ends on a full packet, so the

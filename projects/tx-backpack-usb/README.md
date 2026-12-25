@@ -71,7 +71,7 @@ first:
 
 | Gesture | Action |
 |---|---|
-| Short press (<500 ms) | Reboot into WiFi update mode |
+| Short press (<500 ms) | Reboot into WiFi update mode (ignored in CRSF passthrough) |
 | Long-press 500 ms .. ~3 s, release | Flip OLED layout MONO ↔ DUAL, persist to NVS |
 | Long-press ≥ ~3 s, release | Toggle CRSF passthrough mode + reboot |
 
