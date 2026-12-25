@@ -76,6 +76,7 @@ function updateMavLinkStats() {
             _('mavlink_packets_down').textContent = data.counters.packets_down;
             _('mavlink_packets_up').textContent = data.counters.packets_up;
             _('mavlink_drops_down').textContent = data.counters.drops_down;
+            _('mavlink_drops_up').textContent = data.counters.drops_up;
             _('mavlink_overflows_down').textContent = data.counters.overflows_down;
         }
     };

@@ -62,6 +62,10 @@ MAVLink::ProcessMAVLinkFromGCS(uint8_t *data, uint16_t len)
                 Serial.write(buf, len);
                 mavlink_stats.packets_uplink++;
             }
+            else
+            {
+                mavlink_stats.drops_uplink++;
+            }
         }
     }
 }
