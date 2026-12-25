@@ -24,6 +24,8 @@ Fixed:
 - Peer frames were written to USB from the WiFi task and delivered twice in
   bound mode. All USB writes now happen in `loop()`.
 - Promiscuous mode hid the bound peer's telemetry from the host.
+- CRSF passthrough dropped USB → receiver data whenever the UART was busy, so a
+  receiver could not be flashed through it. It now waits instead.
 - WiFi credential copies and the MAVLink UDP read are bounded.
 
 Ported by hand from unmerged `snokvist/Backpack` branches:

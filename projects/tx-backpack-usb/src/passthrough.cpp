@@ -116,27 +116,19 @@ void runPassthroughForever()
 
   for (;;)
   {
-    // USB->UART
-    int n = Serial.available();
+    // USB->UART. Take only what the UART can accept; the rest waits in the USB
+    // RX buffer. USB is far faster than 420 kbaud, so dropping here would
+    // corrupt any burst, such as flashing the receiver with esptool.
+    int n = min(Serial.available(), gPassthroughUart.availableForWrite());
     if (n > 0)
     {
       if (n > (int)sizeof(buf)) n = sizeof(buf);
       int got = Serial.read(buf, n);
       if (got > 0)
       {
-        // UART1 TX FIFO at 420 kbps drains fast (~6 µs/byte) but a host
-        // burst can still outpace it. Drop on overflow rather than block
-        // the pump.
-        int can = gPassthroughUart.availableForWrite();
-        if (can >= got)
-        {
-          gPassthroughUart.write(buf, (size_t)got);
-          usb_to_uart += (uint32_t)got;
-        }
-        else
-        {
-          dropped_usb += (uint32_t)got;
-        }
+        size_t sent = gPassthroughUart.write(buf, (size_t)got);
+        usb_to_uart += sent;
+        dropped_usb += (uint32_t)got - sent;
       }
     }
 

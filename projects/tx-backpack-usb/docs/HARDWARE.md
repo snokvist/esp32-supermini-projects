@@ -57,6 +57,35 @@ backfeed the USB port.
 This receiver only follows the transmitter it is bound to. It does not scan
 for unknown ExpressLRS transmitters.
 
+### Flashing the receiver
+
+Build the firmware for the exact receiver model, with your binding phrase, in
+ExpressLRS Configurator. A wrong target can leave the receiver unbootable.
+
+**Over WiFi (preferred).** Works if the receiver already runs ExpressLRS:
+
+1. Power it with the transmitter off. After about 60 s it opens the WiFi
+   network `ExpressLRS RX`, password `expresslrs`.
+2. Open `http://10.0.0.1` and upload the firmware file.
+
+**Through the SuperMini.** Use this if WiFi is not available. Not yet tried on
+hardware. Both signal wires are required, including RX → GPIO 21.
+
+1. Put the receiver in its bootloader: hold its BOOT button, or bridge its boot
+   pad to GND, while powering it up.
+2. Hold the SuperMini's BOOT button for 3 s or more to enter CRSF passthrough.
+   This reboots the SuperMini. If that also power-cycles the receiver, repeat
+   step 1 afterwards. Normal mode must be off: it only forwards CRSF frames.
+3. Flash with the esptool bundled with ExpressLRS
+   (`src/python/external/esptool`), using `--passthrough --baud 420000 --before
+   no_reset`. The bridge runs at a fixed 420000 baud, and `--passthrough` keeps
+   esptool at one baud rate with small blocks. A standard esptool will not work
+   with these settings.
+4. Power-cycle the receiver, then hold the SuperMini's BOOT button for 3 s again
+   to leave passthrough.
+
+If this fails, use a USB serial adapter on the receiver directly.
+
 ### Bring-up checklist
 
 1. Power up with the transmitter on. The receiver LED should go solid.
