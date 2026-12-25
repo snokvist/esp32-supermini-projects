@@ -137,6 +137,9 @@ Seen on hardware (board on the phone, transmitter and XR2 on):
 - MAVLink WiFi mode: 20 of 20 packets passed on with a USB reader. With no
   reader, 94 of 600 were accepted, the rest dropped, and `loop()` kept running.
   The old firmware was not run as a comparison
+- `drops_up` in `/mavlink` (added after that run) counts them: of 600 sent with
+  no reader, 92 passed on and 497 dropped. The other 11 were probably lost
+  over WiFi
 - WiFi update: uploading the same firmware took 16 s, then normal mode
 - Bind to an address and to a phrase: the transmitter's backpack answered 0 VTX
   requests; after a reset it answered all of them (6 of 6, 4 of 4)
@@ -155,3 +158,6 @@ Notes:
   0 failed while bound to an address nobody has
 - ExpressLRS 3.5.6 uses only band and channel from a backpack VTX change. It
   ignores power and pit mode (from its source)
+- ExpressLRS 3.5.6 goes back to the sticks 1 s after the last head-tracking
+  value, so unplugging the board while head tracking runs is safe (from its
+  source)
