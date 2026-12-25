@@ -113,6 +113,7 @@ void runPassthroughForever()
   uint32_t usb_to_uart   = 0;
   uint32_t uart_to_usb   = 0;
   uint32_t last_btn_ms   = 0;
+  uint32_t last_usb_space_ms = millis();
   uint8_t  buf[256];
 
   for (;;)
@@ -150,6 +151,19 @@ void runPassthroughForever()
 
     uint32_t now_ms = millis();
     UsbTxFinish(now_ms, usb_wrote);
+
+    // Nobody is reading: discard the backlog, so a host that opens the port
+    // later gets live data instead of a few kB of old frames.
+    if (Serial.availableForWrite() > 0)
+    {
+      last_usb_space_ms = now_ms;
+    }
+    else if ((now_ms - last_usb_space_ms) >= USB_TX_STALL_MS)
+    {
+      Serial.flush(); // discards with a 0 ms TX timeout
+      while (gPassthroughUart.available() > 0) (void)gPassthroughUart.read();
+      last_usb_space_ms = now_ms;
+    }
 
     // Throttle button polling to 25 ms — the Button class's 3-sample
     // debounce assumes update() is called at ~MS_DEBOUNCE intervals.

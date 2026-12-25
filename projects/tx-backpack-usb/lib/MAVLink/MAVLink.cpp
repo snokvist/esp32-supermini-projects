@@ -56,8 +56,12 @@ MAVLink::ProcessMAVLinkFromGCS(uint8_t *data, uint16_t len)
             // Send the message to the tx uart
             uint8_t buf[MAVLINK_MAX_PACKET_LEN];
             uint16_t len = mavlink_msg_to_send_buffer(buf, &msg);
-            Serial.write(buf, len);
-            mavlink_stats.packets_uplink++;
+            // HWCDC can block for good in a write that doesn't fit, so drop instead.
+            if (Serial.availableForWrite() >= (int)len)
+            {
+                Serial.write(buf, len);
+                mavlink_stats.packets_uplink++;
+            }
         }
     }
 }

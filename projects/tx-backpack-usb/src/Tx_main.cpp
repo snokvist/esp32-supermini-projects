@@ -60,8 +60,6 @@ unsigned long rebootTime = 0;
 // A host frame that stalls mid-way for this long is abandoned, so a truncated
 // write can't hold the device -> host streams paused.
 static constexpr uint32_t HOST_FRAME_STALL_MS = 50;
-// USB buffer full for this long: the host is gone or not reading.
-static constexpr uint32_t USB_TX_STALL_MS = 250;
 static constexpr int USB_TX_MIN_SPACE = 280; // largest frame we send
 static uint32_t last_host_rx_ms = 0;
 static uint32_t host_in_bytes_total = 0;

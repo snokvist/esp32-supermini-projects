@@ -49,7 +49,8 @@ backfeed the USB port.
 3. If another receiver uses the same binding phrase at the same time, such as
    the one in the vehicle, turn **Force telemetry off** on in this receiver's
    web page. Otherwise both reply in the same time slot and corrupt each
-   other's telemetry.
+   other's telemetry. With it on and no other receiver linked, the backpack
+   link has no data to show.
 4. If the transmitter uses Model Match, set the same receiver ID here, or turn Model
    Match off on both the transmitter and this receiver. On a mismatch the
    receiver goes silent on its UART once it links.
@@ -65,7 +66,9 @@ ExpressLRS Configurator. A wrong target can leave the receiver unbootable.
 **Over WiFi (preferred).** Works if the receiver already runs ExpressLRS:
 
 1. Power it with the transmitter off. After about 60 s it opens the WiFi
-   network `ExpressLRS RX`, password `expresslrs`.
+   network `ExpressLRS RX`, password `expresslrs`. If it was built without the
+   WiFi timer, link it and use **Enable Rx WiFi** in the transmitter's
+   ExpressLRS Lua script instead.
 2. Open `http://10.0.0.1` and upload the firmware file.
 
 **Through the SuperMini.** Use this if WiFi is not available. Tried on a
@@ -94,7 +97,7 @@ If this fails, use a USB serial adapter on the receiver directly.
 1. Power up with the transmitter on. The receiver LED should go solid.
 2. OLED, if fitted: the `WIR` line shows a frame rate above 0 Hz.
 3. Computer: `backpack-cli listen --decode-crsf` prints `MSP_WAYBEAM_WIRED_CRSF`
-   lines. App: the **Wired receiver** section appears on the dashboard with a
+   lines. App: the **Receiver link** card appears on the dashboard with a
    negative RSSI.
 4. Turn the transmitter off. Channels disappear from the app after 3 s. The
    link card shows LQ 0, and disappears once the receiver stops sending

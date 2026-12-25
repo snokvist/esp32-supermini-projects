@@ -20,6 +20,7 @@
   // Forward-declare to avoid pulling passthrough.h (and Preferences.h)
   // into the generic button device.
   extern void ToggleCrsfPassthrough();
+  extern bool CrsfPassthroughEnabled();
 #endif
 
 static Button<PIN_BUTTON, false> button;
@@ -29,6 +30,12 @@ void RebootIntoWifi(wifi_service_t service);
 
 static void shortPress()
 {
+#if defined(USB_WIRED_CRSF_DEV_ENABLED)
+    // The passthrough loop never acts on rebootTime, so the saved WiFi request
+    // would only take effect after leaving passthrough.
+    if (CrsfPassthroughEnabled())
+        return;
+#endif
     if (connectionState == wifiUpdate)
     {
         rebootTime = millis();
